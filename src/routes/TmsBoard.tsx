@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { fetchMenuMeta, fetchTmsSnapshot, tmsEventSourceUrl } from "../lib/api";
 import { boardState, featuredItem, itemsText, lineIsReady, Menu, ordinal, ts, type CardState } from "../lib/board";
@@ -32,6 +32,108 @@ const PAGE_MS = 8000;
 const LANG_KEY = "ktr_tms_announce_lang";
 const LANG_LABEL: Record<AnnounceLang, string> = { en: "English", hi: "हिंदी", both: "English + हिंदी" };
 const LANG_NEXT: Record<AnnounceLang, AnnounceLang> = { en: "both", both: "hi", hi: "en" };
+
+/** Narrowest a card column may get; the board fits as many columns as this allows. */
+const CARD_MIN_W = 230;
+/** Space between cards, across and down. */
+const CARD_GAP = 12;
+
+function setPx(el: HTMLElement, prop: "width" | "left" | "top", px: number) {
+  const v = `${px}px`;
+  if (el.style[prop] !== v) el.style[prop] = v;
+}
+
+/** Splits consecutive card heights into at most `cols` columns, kept in order and as even as possible. */
+function balanceColumns(hs: number[], cols: number): number[][] {
+  const fits = (cap: number) => {
+    let used = 1;
+    let y = 0;
+    for (const h of hs) {
+      if (y > 0 && y + h > cap) {
+        used++;
+        y = 0;
+      }
+      y += h;
+    }
+    return used <= cols;
+  };
+  let lo = Math.max(...hs);
+  let hi = hs.reduce((a, b) => a + b, 0);
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (fits(mid)) hi = mid;
+    else lo = mid + 1;
+  }
+  const out: number[][] = [[]];
+  let y = 0;
+  hs.forEach((h, i) => {
+    const col = out[out.length - 1];
+    // Start a new column when this one is full, or when every column left still needs a card.
+    if (col.length > 0 && (y + h > lo || hs.length - i <= cols - out.length)) {
+      out.push([i]);
+      y = h;
+    } else {
+      col.push(i);
+      y += h;
+    }
+  });
+  return out;
+}
+
+/**
+ * Lays the cards out like a newspaper: in token order down the first column, then the next,
+ * each card only as tall as its dishes need. Cards that do not fit go to the next page.
+ * Returns the scroll position of each page.
+ */
+function layoutCards(g: HTMLElement): number[] {
+  const slots = Array.from(g.children).filter(
+    (el): el is HTMLElement => el instanceof HTMLElement && el.classList.contains("tk-slot"),
+  );
+  const cs = getComputedStyle(g);
+  const padL = parseFloat(cs.paddingLeft) || 0;
+  const padT = parseFloat(cs.paddingTop) || 0;
+  const padB = parseFloat(cs.paddingBottom) || 0;
+  const width = g.clientWidth - padL - (parseFloat(cs.paddingRight) || 0);
+  const height = Math.max(1, g.clientHeight - padT - padB);
+  const cols = Math.max(1, Math.floor((width + CARD_GAP) / (CARD_MIN_W + CARD_GAP)));
+  const colW = (width - (cols - 1) * CARD_GAP) / cols;
+  for (const el of slots) setPx(el, "width", colW);
+  const hs = slots.map((el) => Math.ceil(el.offsetHeight) + CARD_GAP);
+
+  const tops: number[] = [];
+  let pageY = 0; // scroll position of the page being filled
+  let lastH = 0;
+  for (let i = 0; i < slots.length; ) {
+    // Fill a page column by column, then even its columns out.
+    const start = i;
+    let col = 0;
+    let y = 0;
+    for (; i < slots.length; i++) {
+      if (y > 0 && y + hs[i] > height + CARD_GAP) {
+        if (++col >= cols) break;
+        y = 0;
+      }
+      y += hs[i];
+    }
+    let pageH = height;
+    balanceColumns(hs.slice(start, i), cols).forEach((run, c) => {
+      let cy = 0;
+      for (const k of run) {
+        setPx(slots[start + k], "left", padL + c * (colW + CARD_GAP));
+        setPx(slots[start + k], "top", padT + pageY + cy);
+        cy += hs[start + k];
+      }
+      pageH = Math.max(pageH, cy - CARD_GAP);
+    });
+    tops.push(pageY);
+    lastH = pageH;
+    // A full screen per page plus a gap, so no edge or glow of the next page shows.
+    pageY += pageH + padT + padB + CARD_GAP;
+  }
+  // Tall enough to scroll the last page fully into view.
+  g.style.setProperty("--board-h", `${tops.length ? tops[tops.length - 1] + lastH : 0}px`);
+  return tops.length ? tops : [0];
+}
 
 function readLang(): AnnounceLang {
   try {
@@ -358,13 +460,20 @@ export default function TmsBoard() {
     return () => globalThis.clearTimeout(t);
   }, [boardEmpty, meta, reelNonce]);
 
-  /* ---------- auto-page when cards overflow the lane ---------- */
+  /* ---------- lay cards out in token order, page when they overflow the lane ---------- */
+
+  // Scroll position of each page, from the last layout.
+  const pageTops = useRef<number[]>([0]);
 
   const syncPage = useCallback(() => {
     const g = gridRef.current;
     if (!g) return;
-    const total = Math.max(1, Math.ceil((g.scrollHeight - 1) / g.clientHeight));
-    const cur = Math.min(total, Math.floor((g.scrollTop + 1) / g.clientHeight) + 1);
+    const tops = pageTops.current;
+    let cur = 1;
+    tops.forEach((t, i) => {
+      if (g.scrollTop + 2 >= t) cur = i + 1;
+    });
+    const total = tops.length;
     setPage((p) => (p.cur === cur && p.total === total ? p : { cur, total }));
   }, []);
 
@@ -372,23 +481,46 @@ export default function TmsBoard() {
     const t = globalThis.setInterval(() => {
       const g = gridRef.current;
       if (!g || find.trim() || modalId) return;
-      if (g.scrollHeight <= g.clientHeight + 4) {
+      const tops = pageTops.current;
+      if (tops.length <= 1) {
         if (g.scrollTop) g.scrollTo({ top: 0 });
         return;
       }
-      // Next page starts at the first card cut off by the bottom edge, so cards never split.
-      const viewBottom = g.scrollTop + g.clientHeight;
-      const slots = Array.from(g.querySelectorAll<HTMLElement>(".tk-slot"));
-      const next = slots.find((el) => el.offsetTop + el.offsetHeight > viewBottom + 1);
-      const top = next && next.offsetTop > g.scrollTop + 1 ? next.offsetTop - 4 : 0;
-      g.scrollTo({ top, behavior: "smooth" });
+      g.scrollTo({ top: tops.find((top) => top > g.scrollTop + 2) ?? 0, behavior: "smooth" });
     }, PAGE_MS);
     return () => globalThis.clearInterval(t);
   }, [find, modalId]);
 
-  useEffect(() => {
+  // Every render lays the cards out before paint; the observer catches size changes in between
+  // (a card gaining a line, fonts loading, the screen resizing).
+  const relayout = useCallback(() => {
+    const g = gridRef.current;
+    if (!g) return;
+    pageTops.current = layoutCards(g);
     syncPage();
+  }, [syncPage]);
+  const watched = useRef<{ ro: ResizeObserver | null; seen: Set<Element> }>({ ro: null, seen: new Set() });
+  useLayoutEffect(() => {
+    const g = gridRef.current;
+    if (!g) return;
+    relayout();
+    const w = watched.current;
+    if (!w.ro && typeof ResizeObserver !== "undefined") w.ro = new ResizeObserver(() => relayout());
+    if (!w.ro) return;
+    for (const el of w.seen) {
+      if (el !== g && el.parentElement !== g) {
+        w.ro.unobserve(el);
+        w.seen.delete(el);
+      }
+    }
+    for (const el of [g, ...Array.from(g.children)]) {
+      if (!w.seen.has(el)) {
+        w.seen.add(el);
+        w.ro.observe(el);
+      }
+    }
   });
+  useEffect(() => () => watched.current.ro?.disconnect(), []);
 
   /** Tapping the reel shows the (empty) board; it comes back after the grace period. */
   const closeReel = useCallback(() => {
@@ -431,10 +563,11 @@ export default function TmsBoard() {
   const cards = useMemo(() => {
     const live = (snapshot?.tokens ?? []).map((t) => ({ token: t, state: boardState(t) as CardState, doneAt: undefined as number | undefined }));
     const done = finishing.map((f) => ({ token: f.token, state: "done" as CardState, doneAt: f.doneAt }));
-    // Ready tokens lead so they are always on the first page of a busy board.
-    const rank: Record<CardState, number> = { ready: 0, partial: 1, cooking: 2, received: 2, done: 3 };
+    // Fixed order by token number, so a card never jumps when its status changes.
     return [...live, ...done].sort(
-      (a, b) => rank[a.state] - rank[b.state] || (ts(a.token.created_at) ?? 0) - (ts(b.token.created_at) ?? 0),
+      (a, b) =>
+        tokenNumber(a.token).localeCompare(tokenNumber(b.token), undefined, { numeric: true }) ||
+        (ts(a.token.created_at) ?? 0) - (ts(b.token.created_at) ?? 0),
     );
   }, [snapshot, finishing]);
 
