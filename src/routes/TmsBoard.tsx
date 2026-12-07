@@ -431,10 +431,11 @@ export default function TmsBoard() {
   const cards = useMemo(() => {
     const live = (snapshot?.tokens ?? []).map((t) => ({ token: t, state: boardState(t) as CardState, doneAt: undefined as number | undefined }));
     const done = finishing.map((f) => ({ token: f.token, state: "done" as CardState, doneAt: f.doneAt }));
-    // Ready tokens lead so they are always on the first page of a busy board.
-    const rank: Record<CardState, number> = { ready: 0, partial: 1, cooking: 2, received: 2, done: 3 };
+    // Fixed order by token number, so a card never jumps when its status changes.
     return [...live, ...done].sort(
-      (a, b) => rank[a.state] - rank[b.state] || (ts(a.token.created_at) ?? 0) - (ts(b.token.created_at) ?? 0),
+      (a, b) =>
+        tokenNumber(a.token).localeCompare(tokenNumber(b.token), undefined, { numeric: true }) ||
+        (ts(a.token.created_at) ?? 0) - (ts(b.token.created_at) ?? 0),
     );
   }, [snapshot, finishing]);
 
