@@ -378,3 +378,52 @@ a.icon-btn { text-decoration: none; }
 code { background: var(--glass-strong); border-radius: 6px; padding: 1px 6px; }
 .status-grid { position: relative; scrollbar-width: none; }
 .status-grid::-webkit-scrollbar { display: none; }
+
+/* ---------- Compact token cards: one line per dish so 5-7 tokens fit on the board ---------- */
+.tk { border-radius: 16px; padding: 10px 12px; gap: 7px; }
+.tk .tk-head { gap: 10px; }
+.tk .tk-num { font-size: 34px; }
+.tk .tk-st { font-size: 11px; gap: 5px; }
+.tk .tk-st svg { width: 14px; height: 14px; }
+.tk .tk-timer { font-size: 11.5px; }
+.tk .tk-mentions { gap: 4px; }
+.tk .mn { font-size: 10.5px; padding: 2px 8px; }
+.tk .tk-items { gap: 3px; }
+.tk .ti { display: flex; align-items: flex-start; gap: 7px; padding: 4px 8px; border-radius: 9px; }
+.tk .ti-ic { width: 14px; height: 17px; flex: none; }
+.tk .ti-ic svg { width: 13px; height: 13px; }
+.tk .ti-ic i { width: 8px; height: 8px; }
+.tk .ti-txt { min-width: 0; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.tk .ti-name { display: inline; font-size: inherit; white-space: normal; overflow: visible; }
+.tk .ti-name em { font-size: 9px; padding: 0 4px; }
+.tk .ti-stage { display: inline-block; font-size: 11px; white-space: nowrap; }
+.tk .ti-stage::before { content: "· "; }
+.tk:not(.tk-ready) .ti-3 .ti-stage { color: var(--ok); font-weight: 700; }
+.tk .tk-bar { height: 4px; }
+.tk.tk-ready { padding-bottom: 14px; }
+.tk.tk-ready::after { height: 6px; }
+.tk .tk-foot.ready { flex-wrap: wrap; gap: 2px 8px; font-size: 12.5px; }
+.tk .tk-done-sum { padding: 6px 10px; border-radius: 10px; }
+.tk .tds-k { font-size: 10.5px; }
+.tk .tds-v { font-size: 20px; }
+.tk .tds-s { font-size: 11.5px; }
+
+/* Cards flow in token order down each column, then across, each only as tall as its dishes
+   (TmsBoard positions them); when they overflow, the board pages through. */
+.status-grid { display: block; }
+.status-grid::after { content: ""; display: block; height: var(--board-h, 0px); }
+.tk-slot { position: absolute; transition: top .45s ease, left .45s ease; }
+@media (prefers-reduced-motion: reduce) { .tk-slot { transition: none; } }
+
+/* ---------- Narrow dish spotlight on the right, so the token lane gets the width ---------- */
+@media (min-width: 1000px) { .board { grid-template-columns: minmax(0, 1fr) clamp(240px, 22%, 300px); } }
+.spot-media { aspect-ratio: 16 / 11; }
+.spot-media .plaid-word { font-size: 30px; text-align: center; padding: 0 12px; }
+.spot-badge { top: 10px; left: 10px; gap: 6px; padding: 4px 10px; font-size: 10.5px; }
+.spot-body { padding: 2px 16px 16px; margin-top: -40px; gap: 8px; }
+.spot-kicker { font-size: 10.5px; }
+.spot-title { font-size: 22px; }
+.spot-text { font-size: 13.5px; line-height: 1.45; min-height: 4.35em; }
+.spot-cta { gap: 8px; }
+.spot-cta b { font-size: 13px; }
+.spot-cta span { font-size: 12px; }

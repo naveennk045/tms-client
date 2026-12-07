@@ -3,6 +3,7 @@ import {
   fmtClock,
   itemStage,
   lineIsReady,
+  lineReadyQty,
   mentionsFor,
   progress,
   tokenReadyAt,
@@ -11,8 +12,14 @@ import {
   type Menu,
 } from "../../lib/board";
 import { tokenNumber } from "../../lib/status";
-import type { TmsToken } from "../../lib/types";
+import type { TmsLine, TmsToken } from "../../lib/types";
 import { CheckIcon, Confetti, StarIcon, StateIcon } from "./icons";
+
+/** Short stage for the compact card: "2/3 ready" for a part-ready dish, otherwise the kitchen stage. */
+function cardStage(l: TmsLine, menu: Menu): string {
+  const ready = lineReadyQty(l);
+  return !lineIsReady(l) && ready > 0 ? `${ready}/${l.quantity} ready` : itemStage(l, menu);
+}
 
 export interface CardFlags {
   fresh: boolean;
@@ -93,26 +100,23 @@ export default function TokenCard({ token, state, now, menu, servedMs, doneAt, f
         </div>
       )}
 
+      {/* One compact line per dish: name, then its stage. Per-dish times are in the tap-for-details view. */}
       <ul className="tk-items">
         {token.lines.map((l) => {
           const ready = lineIsReady(l);
-          const lineReady = ts(l.ready_at);
           const step = ready ? 3 : l.order_status === "NOT_ACCEPTED" && l.items_need_be_collected === 0 ? 0 : 1;
           return (
             <li key={l.id} className={`ti ti-${step} ${flags.justReadyLines.has(l.id) ? "just" : ""}`}>
               <span className="ti-ic" aria-hidden="true">
                 {ready ? <CheckIcon /> : <i />}
               </span>
-              <span className="ti-name">
-                <b>{l.quantity}×</b> {l.item_name}
-                {l.category === "addon" && <em>add-on</em>}
+              <span className="ti-txt">
+                <span className="ti-name">
+                  <b>{l.quantity}×</b> {l.item_name}
+                  {l.category === "addon" && <em>add-on</em>}
+                </span>{" "}
+                <span className="ti-stage">{cardStage(l, menu)}</span>
               </span>
-              <span className="ti-stage">{itemStage(l, menu)}</span>
-              {ready ? (
-                <span className="ti-time done">{lineReady ? `Ready in ${fmtClock(lineReady - created)}` : "Ready"}</span>
-              ) : (
-                <span className="ti-time">{fmtClock(now - created)}</span>
-              )}
             </li>
           );
         })}
